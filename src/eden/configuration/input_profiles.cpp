@@ -3,9 +3,12 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <system_error>
+
 #include <fmt/ranges.h>
 
 #include "common/fs/fs.h"
+#include "common/fs/fs_paths.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "frontend_common/config.h"
@@ -28,10 +31,62 @@ std::filesystem::path GetNameWithoutExtension(std::filesystem::path filename) {
     return filename.replace_extension();
 }
 
+std::filesystem::path GetLegacyEdenInputProfileDir() {
+#ifdef _WIN32
+    return FS::GetAppDataRoamingDirectory() / EDEN_LEGACY_DIR / CONFIG_DIR / "input";
+#elif !defined(__ANDROID__)
+    return FS::GetDataDirectory("XDG_CONFIG_HOME") / EDEN_LEGACY_DIR / "input";
+#else
+    return {};
+#endif
+}
+
+void ImportLegacyEdenProfiles(const std::filesystem::path& input_profile_loc) {
+    const auto legacy_input_loc = GetLegacyEdenInputProfileDir();
+    if (legacy_input_loc.empty() || legacy_input_loc == input_profile_loc ||
+        !FS::IsDir(legacy_input_loc)) {
+        return;
+    }
+
+    FS::IterateDirEntries(
+        legacy_input_loc,
+        [&input_profile_loc](const std::filesystem::path& full_path) {
+            const auto filename = full_path.filename();
+            const auto name_without_ext =
+                Common::FS::PathToUTF8String(GetNameWithoutExtension(filename));
+            if (!IsINI(filename) || !InputProfiles::IsProfileNameValid(name_without_ext)) {
+                return true;
+            }
+
+            const auto dest_path = input_profile_loc / filename;
+            if (FS::Exists(dest_path)) {
+                return true;
+            }
+
+            if (!FS::IsDir(input_profile_loc) && !FS::CreateDirs(input_profile_loc)) {
+                LOG_WARNING(Config, "Failed to create input profile directory `{}`",
+                            Common::FS::PathToUTF8String(input_profile_loc));
+                return false;
+            }
+
+            std::error_code ec;
+            if (std::filesystem::copy_file(full_path, dest_path,
+                                           std::filesystem::copy_options::skip_existing, ec)) {
+                LOG_INFO(Config, "Imported input profile `{}` from Eden", name_without_ext);
+            } else if (ec) {
+                LOG_WARNING(Config, "Failed to import input profile `{}`: {}", name_without_ext,
+                            ec.message());
+            }
+            return true;
+        },
+        FS::DirEntryFilter::File);
+}
+
 } // namespace
 
 InputProfiles::InputProfiles() {
     const auto input_profile_loc = FS::GetEdenPath(FS::EdenPath::ConfigDir) / "input";
+    ImportLegacyEdenProfiles(input_profile_loc);
 
     if (!FS::IsDir(input_profile_loc)) {
         return;

@@ -286,13 +286,14 @@ inline std::string TopMethods(const std::array<u32, 0x2000>& counts,
     constexpr size_t top = 24;
     std::partial_sort(order.begin(), order.begin() + top, order.end(),
                       [&counts](u32 a, u32 b) { return counts[a] > counts[b]; });
+    const double window_d = static_cast<double>(window);
     std::string text;
     for (size_t i = 0; i < top && counts[order[i]] != 0; ++i) {
         const u32 method = order[i];
         text += fmt::format(" {:#x} {:.0f}/s", method,
-                            static_cast<double>(counts[method]) * 1e9 / window);
+                            static_cast<double>(counts[method]) * 1e9 / window_d);
         if (same != nullptr && (*same)[method] != 0) {
-            text += fmt::format(" ({:.0f} same)", static_cast<double>((*same)[method]) * 1e9 / window);
+            text += fmt::format(" ({:.0f} same)", static_cast<double>((*same)[method]) * 1e9 / window_d);
         }
         text += ',';
     }
@@ -347,6 +348,8 @@ inline void Report(const char* thread_name = "GPU thread", bool report_all_conte
     const auto cpu_now = Common::CurrentThreadCpuTimeNs();
     const u64 now_ticks = Ticks();
     const u64 window_ticks = (std::max<u64>)(now_ticks - data.window_start_ticks, 1);
+    const double window_d = static_cast<double>(window);
+    const double window_ticks_d = static_cast<double>(window_ticks);
     // Time in no zone at all is the wall time minus the zones' totals.
     u64 zoned{};
     for (size_t i = 1; i < data.exclusive_ns.size(); ++i) {
@@ -359,33 +362,33 @@ inline void Report(const char* thread_name = "GPU thread", bool report_all_conte
             continue;
         }
         // Per second of wall time: milliseconds spent and calls made.
-        const double ms = static_cast<double>(data.exclusive_ns[i]) * 1000.0 / window_ticks;
-        const double calls = static_cast<double>(data.count[i]) * 1e9 / window;
+        const double ms = static_cast<double>(data.exclusive_ns[i]) * 1000.0 / window_ticks_d;
+        const double calls = static_cast<double>(data.count[i]) * 1e9 / window_d;
         line += fmt::format(" | {} {:.1f} ms ({:.0f}/s)", zone_names[i], ms, calls);
     }
     line += fmt::format(" | buffer downloads {:.0f} KiB in {:.0f} copies ({:.0f} KiB on pages "
                         "MME DMA reads) | MME DMA reads {:.0f} KiB",
-                        static_cast<double>(data.counters[0]) * 1e9 / 1024.0 / window,
-                        static_cast<double>(data.counters[1]) * 1e9 / window,
-                        static_cast<double>(data.counters[3]) * 1e9 / 1024.0 / window,
-                        static_cast<double>(data.counters[2]) * 1e9 / 1024.0 / window);
+                        static_cast<double>(data.counters[0]) * 1e9 / 1024.0 / window_d,
+                        static_cast<double>(data.counters[1]) * 1e9 / window_d,
+                        static_cast<double>(data.counters[3]) * 1e9 / 1024.0 / window_d,
+                        static_cast<double>(data.counters[2]) * 1e9 / 1024.0 / window_d);
     line += fmt::format(" | 3D register writes {:.0f} ({:.0f} same value)",
-                        static_cast<double>(data.counters[4]) * 1e9 / window,
-                        static_cast<double>(data.counters[5]) * 1e9 / window);
+                        static_cast<double>(data.counters[4]) * 1e9 / window_d,
+                        static_cast<double>(data.counters[5]) * 1e9 / window_d);
     line += fmt::format(" | acquires {:.0f} ({:.0f} waited)",
-                        static_cast<double>(data.counters[6]) * 1e9 / window,
-                        static_cast<double>(data.counters[7]) * 1e9 / window);
+                        static_cast<double>(data.counters[6]) * 1e9 / window_d,
+                        static_cast<double>(data.counters[7]) * 1e9 / window_d);
     line += fmt::format(" | list copies {:.0f} ({:.0f} into the open tick's copy) | staging "
                         "buffers created {:.0f}",
-                        static_cast<double>(data.counters[8]) * 1e9 / window,
-                        static_cast<double>(data.counters[9]) * 1e9 / window,
-                        static_cast<double>(data.counters[10]) * 1e9 / window);
+                        static_cast<double>(data.counters[8]) * 1e9 / window_d,
+                        static_cast<double>(data.counters[9]) * 1e9 / window_d,
+                        static_cast<double>(data.counters[10]) * 1e9 / window_d);
     std::string drains;
     for (size_t i = 0; i < data.drain_count.size(); ++i) {
         if (data.drain_count[i] != 0) {
             drains += fmt::format(" {} {:.1f} ms ({:.0f}/s),", drain_site_names[i],
-                                  static_cast<double>(data.drain_ns[i]) * 1000.0 / window_ticks,
-                                  static_cast<double>(data.drain_count[i]) * 1e9 / window);
+                                  static_cast<double>(data.drain_ns[i]) * 1000.0 / window_ticks_d,
+                                  static_cast<double>(data.drain_count[i]) * 1e9 / window_d);
         }
     }
     if (!drains.empty()) {
@@ -396,8 +399,8 @@ inline void Report(const char* thread_name = "GPU thread", bool report_all_conte
     for (size_t i = 0; i < data.gpu_wait_count.size(); ++i) {
         if (data.gpu_wait_count[i] != 0) {
             gpu_waits += fmt::format(" {} {:.1f} ms ({:.0f}/s),", zone_names[i],
-                                     static_cast<double>(data.gpu_wait_ns[i]) * 1000.0 / window_ticks,
-                                     static_cast<double>(data.gpu_wait_count[i]) * 1e9 / window);
+                                     static_cast<double>(data.gpu_wait_ns[i]) * 1000.0 / window_ticks_d,
+                                     static_cast<double>(data.gpu_wait_count[i]) * 1e9 / window_d);
         }
     }
     if (!gpu_waits.empty()) {
@@ -409,26 +412,27 @@ inline void Report(const char* thread_name = "GPU thread", bool report_all_conte
         auto& all = Common::g_spin_contention;
         line += fmt::format(
             " | spin mutex contention: this thread {:.0f}/s {:.1f} ms ({:.0f} sleeps/s)",
-            static_cast<double>(own.count) * 1e9 / window, static_cast<double>(own.ns) / 1e6 * 1e9 / window,
-            static_cast<double>(own.sleeps) * 1e9 / window);
+            static_cast<double>(own.count) * 1e9 / window_d,
+            static_cast<double>(own.ns) / 1e6 * 1e9 / window_d,
+            static_cast<double>(own.sleeps) * 1e9 / window_d);
         own = {};
         if (report_all_contention) {
             const u64 count = all.count.exchange(0, std::memory_order_relaxed);
             const u64 ns = all.ns.exchange(0, std::memory_order_relaxed);
             const u64 sleeps = all.sleeps.exchange(0, std::memory_order_relaxed);
             line += fmt::format(", all threads {:.0f}/s {:.1f} ms ({:.0f} sleeps/s)",
-                                static_cast<double>(count) * 1e9 / window,
-                                static_cast<double>(ns) / 1e6 * 1e9 / window,
-                                static_cast<double>(sleeps) * 1e9 / window);
+                                static_cast<double>(count) * 1e9 / window_d,
+                                static_cast<double>(ns) / 1e6 * 1e9 / window_d,
+                                static_cast<double>(sleeps) * 1e9 / window_d);
         }
     }
     if (cpu_now && data.cpu_start_ns && *cpu_now >= *data.cpu_start_ns) {
         line += fmt::format(" | host_cpu_busy_ms_per_s={:.3f} window_wall_ms={:.3f}",
-                            static_cast<double>(*cpu_now - *data.cpu_start_ns) * 1000.0 / window,
-                            static_cast<double>(window) / 1e6);
+                            static_cast<double>(*cpu_now - *data.cpu_start_ns) * 1000.0 / window_d,
+                            window_d / 1e6);
     } else {
         line += fmt::format(" | host_cpu_busy_ms_per_s=unavailable window_wall_ms={:.3f}",
-                            static_cast<double>(window) / 1e6);
+                            window_d / 1e6);
     }
     LOG_INFO(HW_GPU, "{} per second:{}", thread_name, line);
     if (const std::string methods = TopMethods(t_method_count, &t_method_same, window); !methods.empty()) {

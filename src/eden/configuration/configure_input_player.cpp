@@ -841,7 +841,9 @@ ConfigureInputPlayer::~ConfigureInputPlayer() {
 }
 
 void ConfigureInputPlayer::ApplyConfiguration() {
+    const bool is_any_device = ui->comboDevices->currentIndex() == 0;
     if (player_index == 0) {
+        static constexpr std::size_t HANDHELD_INDEX = 8;
         auto* emulated_controller_p1 =
             hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
         auto* emulated_controller_handheld =
@@ -852,11 +854,20 @@ void ConfigureInputPlayer::ApplyConfiguration() {
         emulated_controller_handheld->DisableConfiguration();
         emulated_controller_handheld->SaveCurrentConfig();
         emulated_controller_handheld->EnableConfiguration();
+        auto& players = Settings::values.players.GetValue();
+        players[0].any_input_device = is_any_device;
+        players[HANDHELD_INDEX].any_input_device = is_any_device;
         return;
     }
     emulated_controller->DisableConfiguration();
     emulated_controller->SaveCurrentConfig();
     emulated_controller->EnableConfiguration();
+    if (!debug) {
+        auto& players = Settings::values.players.GetValue();
+        if (player_index < players.size()) {
+            players[player_index].any_input_device = is_any_device;
+        }
+    }
 }
 
 void ConfigureInputPlayer::RestoreConfiguration() {
@@ -893,6 +904,7 @@ void ConfigureInputPlayer::LoadConfiguration() {
     emulated_controller->ReloadFromSettings();
 
     UpdateUI();
+    ui->comboDevices->setCurrentIndex(-1);
     UpdateInputDeviceCombobox();
 
     if (debug) {
@@ -919,6 +931,20 @@ void ConfigureInputPlayer::UpdateInputDeviceCombobox() {
     if (ui->comboDevices->currentIndex() == 0) {
         UpdateInputDevices();
         return;
+    }
+
+    if (!debug) {
+        static constexpr std::size_t HANDHELD_INDEX = 8;
+        const bool is_handheld = player_index == 0 && emulated_controller->GetNpadIdType() ==
+                                                          Core::HID::NpadIdType::Handheld;
+        const auto current_player_index = is_handheld ? HANDHELD_INDEX : player_index;
+        const auto& players = Settings::values.players.GetValue();
+        if (current_player_index < players.size() &&
+            players[current_player_index].any_input_device) {
+            UpdateInputDevices();
+            ui->comboDevices->setCurrentIndex(0);
+            return;
+        }
     }
 
     const auto devices = emulated_controller->GetMappedDevices();

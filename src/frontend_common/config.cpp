@@ -338,6 +338,9 @@ void Config::ReadPlayerValues(const std::size_t player_index) {
         player.profile_name = profile_name;
     }
 
+    player.any_input_device = ReadBooleanSetting(
+        std::string(player_prefix).append("any_input_device"), std::make_optional(false));
+
     if (player_prefix.empty() && Settings::IsConfiguringGlobal()) {
         const auto controller = Settings::ControllerType(
             ReadIntegerSetting(std::string(player_prefix).append("type"),
@@ -647,6 +650,8 @@ void Config::SavePlayerValues(const std::size_t player_index) {
 
     WriteIntegerSetting(std::string(player_prefix).append("type"), u8(player.controller_type),
                         std::make_optional(u8(Settings::ControllerType::ProController)));
+    WriteBooleanSetting(std::string(player_prefix).append("any_input_device"),
+                        player.any_input_device, std::make_optional(false));
 
     if (!player_prefix.empty() || !Settings::IsConfiguringGlobal()) {
         if (global) {

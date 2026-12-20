@@ -394,6 +394,7 @@ struct PlayerInput {
     u32 button_color_left;
     u32 button_color_right;
     std::string profile_name;
+    bool any_input_device{false};
 
     // This is meant to tell the Android frontend whether to use a device's built-in vibration
     // motor or a controller's vibrations.

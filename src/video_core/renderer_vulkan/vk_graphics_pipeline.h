@@ -452,6 +452,11 @@ public:
         return std::span{handle_words}.subspan(first, count);
     }
 
+    /// True if the handle words for (stage, slot) in guest memory still match the last captured
+    /// delta draw's handle bytes.
+    [[nodiscard]] bool DeltaHandleBytesMatch(size_t stage, u32 slot, GPUVAddr cbuf_addr,
+                                             Tegra::MemoryManager& memory) const;
+
     /// Resolves and binds every buffer as Configure does (storage buffer addresses are read from
     /// the constant buffers again) and records the draw's descriptors with the image views,
     /// samplers and texture buffers the last captured Configure resolved. False when the draw
@@ -577,6 +582,9 @@ private:
     enum ComputedHandleKind : u8 { TextureBuffer, ImageBuffer, Texture, Image };
     std::vector<ComputedHandle> delta_computed_handles;
     std::vector<u32> delta_computed_values;
+    std::vector<u8> delta_handle_bytes;
+    std::vector<u32> delta_handle_word_offsets;
+    bool delta_handle_bytes_valid{};
     /// Delta draws: the image descriptor entries (first entry and count per
     /// stage) and rescaling words pushed for delta_views, which delta draws push again while no
     /// image changed its scale (TextureCache::ScaleEpoch).

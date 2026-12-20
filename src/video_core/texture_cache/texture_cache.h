@@ -218,9 +218,10 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
     bool async_downloads = download_overlaps && AsyncOverlapDownloadsEnabled();
     KeepRanges keep;
     WritebackRanges::TickedRanges keep_ticks;
+    bool did_sync_download = false;
     const auto CanEvict = [this, &high_priority_mode, &aggressive_mode, &evict_old_costly,
-                           &evict_bad_overlaps](ImageId image_id,
-                                                bool* out_must_download = nullptr) {
+                           &evict_bad_overlaps, &did_sync_download, out_of_memory,
+                           at_critical](ImageId image_id, bool* out_must_download = nullptr) {
         const auto& image = slot_images[image_id];
         if (True(image.flags & ImageFlagBits::IsDecoding) ||
             (evict_bad_overlaps && False(image.flags & ImageFlagBits::BadOverlap))) {
@@ -231,6 +232,9 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
         if (out_must_download != nullptr) {
             *out_must_download = must_download;
         }
+        if (must_download && did_sync_download && !out_of_memory && !at_critical) {
+            return false;
+        }
         if ((!aggressive_mode && !evict_old_costly &&
              True(image.flags & ImageFlagBits::CostlyLoad)) ||
             (!high_priority_mode && must_download)) {
@@ -240,7 +244,8 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
     };
     const auto Cleanup = [this, &num_iterations, &high_priority_mode, &aggressive_mode, &CanEvict,
                           &evict_bad_overlaps, &keep, &keep_ticks, out_of_memory,
-                          &overlap_downloads, download_overlaps, async_downloads](ImageId image_id) {
+                          &overlap_downloads, download_overlaps, async_downloads,
+                          &did_sync_download](ImageId image_id) {
         if (num_iterations == 0) {
             return true;
         }
@@ -260,6 +265,7 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
         const bool covered =
             overlap_writeback && OverlapHasNewerData(image_id, image, keep, &keep_ticks);
         if (must_download) {
+            did_sync_download = true;
             auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
             auto copies = FullDownloadCopies(image.info);
             image.DownloadMemory(map, copies);

@@ -705,7 +705,10 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
             spans.Update(*gpu_memory, cbuf.address + begin, end - begin);
             if (delta.Reaches(cbuf.address + begin, end - begin, spans)) {
                 if (delta.ReachesWords(cbuf.address, draw.pipeline->HandleWords(stage, slot),
-                                       spans)) {
+                                       spans) &&
+                    (delta.num_device_writes != 0 ||
+                     !draw.pipeline->DeltaHandleBytesMatch(stage, slot, cbuf.address,
+                                                           *gpu_memory))) {
                     return full(FullDraw::HandleData);
                 }
                 taken_delta.no_uniform_keeps = true;

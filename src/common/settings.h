@@ -849,7 +849,7 @@ struct Values {
                                                         true,
                                                         true};
     SwitchableSetting<bool> async_presentation{linkage,
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__linux__)
                                                true,
 #else
                                                false,

@@ -358,9 +358,10 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
         g_profile_finishes.fetch_add(1, std::memory_order_relaxed);
         g_profile_finish_ns.fetch_add(waited, std::memory_order_relaxed);
         std::scoped_lock lock{g_profile_end_mutex};
-        auto& site = g_profile_finish_sites[ProfileSite(location.file_name(), location.line())];
-        ++site.first;
-        site.second += waited;
+        auto& finish_site =
+            g_profile_finish_sites[ProfileSite(location.file_name(), location.line())];
+        ++finish_site.first;
+        finish_site.second += waited;
     }
 }
 

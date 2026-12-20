@@ -1308,6 +1308,34 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
         delta_samplers.assign(samplers.begin(), samplers.end());
         delta_computed_handles.assign(computed_handles.begin(), computed_handles.end());
         delta_computed_values.assign(computed_values.begin(), computed_values.end());
+        delta_handle_bytes.clear();
+        delta_handle_word_offsets.assign(handle_words.size(), 0);
+        delta_handle_bytes_valid = true;
+        for (size_t stage = 0; stage < NUM_STAGES && delta_handle_bytes_valid; ++stage) {
+            const u32 mask_all = handle_constant_buffers[stage];
+            if (mask_all == 0) {
+                continue;
+            }
+            const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
+            for (u32 mask = mask_all; mask != 0; mask &= mask - 1) {
+                const u32 slot = std::countr_zero(mask);
+                const auto& cbuf = cbufs[slot];
+                if (!cbuf.enabled || cbuf.address == 0) {
+                    delta_handle_bytes_valid = false;
+                    break;
+                }
+                const auto [first_idx, count] = handle_word_index[stage][slot];
+                for (u32 i = 0; i < count; ++i) {
+                    const auto [begin, end] = handle_words[first_idx + i];
+                    const u32 len = end - begin;
+                    const size_t out_offset = delta_handle_bytes.size();
+                    delta_handle_word_offsets[first_idx + i] = static_cast<u32>(out_offset);
+                    delta_handle_bytes.resize(out_offset + len);
+                    gpu_memory->ReadBlockUnsafe(cbuf.address + begin,
+                                                delta_handle_bytes.data() + out_offset, len);
+                }
+            }
+        }
         configured_stages = Spec::enabled_stages;
         delta_views_valid = true;
         kept_images_valid = false;
@@ -1549,6 +1577,28 @@ bool GraphicsPipeline::ComputedHandlesChanged() const {
         }
     }
     return false;
+}
+
+bool GraphicsPipeline::DeltaHandleBytesMatch(size_t stage, u32 slot, GPUVAddr cbuf_addr,
+                                             Tegra::MemoryManager& memory) const {
+    if (!delta_handle_bytes_valid || cbuf_addr == 0) {
+        return false;
+    }
+    const auto [first_idx, count] = handle_word_index[stage][slot];
+    std::array<u8, 256> current;
+    for (u32 i = 0; i < count; ++i) {
+        const auto [begin, end] = handle_words[first_idx + i];
+        const u32 len = end - begin;
+        if (len > current.size()) {
+            return false;
+        }
+        const u32 offset = delta_handle_word_offsets[first_idx + i];
+        memory.ReadBlockUnsafe(cbuf_addr + begin, current.data(), len);
+        if (std::memcmp(current.data(), delta_handle_bytes.data() + offset, len) != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBinding>* deferred) {

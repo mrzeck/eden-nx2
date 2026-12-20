@@ -585,6 +585,22 @@ private:
     std::vector<u8> delta_handle_bytes;
     std::vector<u32> delta_handle_word_offsets;
     bool delta_handle_bytes_valid{};
+    struct RenderViewMemo {
+        std::vector<u32> handles;
+        std::vector<VideoCommon::ImageViewInOut> views;
+        std::vector<VideoCommon::SamplerId> samplers;
+        const void* table{};
+        u64 image_changes{};
+        u64 sampler_changes{};
+        u64 scale_epoch{};
+        u64 epoch{};
+        u64 handles_hash{};
+        bool via_header{};
+        bool valid{};
+    };
+    static constexpr size_t RENDER_VIEW_MEMO_SLOTS = 4;
+    std::array<RenderViewMemo, RENDER_VIEW_MEMO_SLOTS> render_memos;
+    size_t render_memo_next{};
     /// Delta draws: the image descriptor entries (first entry and count per
     /// stage) and rescaling words pushed for delta_views, which delta draws push again while no
     /// image changed its scale (TextureCache::ScaleEpoch).

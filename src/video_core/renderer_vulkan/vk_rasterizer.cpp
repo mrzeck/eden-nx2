@@ -1980,10 +1980,22 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
     if (regs.IsMeshEnabled() && !unlend_mesh) {
         return lend(Reason::Mesh);
     }
-    if (!is_indexed && instance_count == 1 &&
+    static const bool reset_fix_enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_RESETFIX");
+        return !value || std::string_view{value} != "0";
+    }();
+    if (reset_fix_enabled && !is_indexed && instance_count == 1 && !regs.IsMeshEnabled() &&
         draw_state.topology == Maxwell::PrimitiveTopology::Points &&
         maxwell3d->GetNativeMacroEngine().native_turing) {
-        return lend(Reason::IndirectReset);
+        const GPUVAddr program =
+            (u64{regs.pipelines[1].reserved[0] & 0xff} << 32) | regs.pipelines[1].reserved[1];
+        std::array<u32, VideoCommon::NativeIndirectReset::Program.size()> code{};
+        if (gpu_memory->IsFullyMappedRange(program + 128, sizeof(code))) {
+            gpu_memory->ReadBlockUnsafe(program + 128, code.data(), sizeof(code));
+            if (VideoCommon::NativeIndirectReset::Matches(code)) {
+                return lend(Reason::IndirectReset);
+            }
+        }
     }
     // A direct draw with no vertices or no instances records nothing (as Draw skips it).
     const DrawParams params = MakeDrawParams(draw_state, instance_count, is_indexed);

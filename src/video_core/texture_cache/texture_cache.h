@@ -1328,6 +1328,7 @@ void TextureCache<P>::LogThresholds() const {
 template <class P>
 void TextureCache<P>::TickFrame() {
     VideoCommon::GpuSplit::RenderOwned("TextureCache::TickFrame");
+    ++render_view_memo_epoch;
     FinishAsyncOverlapDownloads(false);
     if (Common::DkbFrameTrace::Enabled()) {
         static u64 frames{};
@@ -1403,6 +1404,7 @@ void TextureCache<P>::TickFrame() {
             sentenced_image_view.Push(std::move(slot_image_views[id]));
             slot_image_views.erase(id);
         }
+        ++render_view_memo_epoch;
         const u64 bytes = ImageMemoryBytes(image);
         total_used_memory -= (std::min)(total_used_memory, bytes);
         if constexpr (requires { runtime.CurrentTick(); }) {
@@ -2653,6 +2655,7 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
 template <class P>
 void TextureCache<P>::MarkImageWritten(ImageId image_id, Image& image, DAddr cpu_addr,
                                        size_t size) {
+    ++render_view_memo_epoch;
     VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
     InvalidateXc2LutViews(image);
     if (image.info.native_tiling && True(image.flags & ImageFlagBits::GpuModified) &&
@@ -4504,6 +4507,7 @@ void TextureCache<P>::InvalidateScale(Image& image) {
         sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
         slot_image_views.erase(image_view_id);
     }
+    ++render_view_memo_epoch;
     image.image_view_ids.clear();
     image.image_view_infos.clear();
     for (size_t c : active_channel_ids) {
@@ -5700,6 +5704,7 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered),
                "Trying to register an already registered image");
     image.flags |= ImageFlagBits::Registered;
+    ++render_view_memo_epoch;
     image.channel = current_channel_id;
     image.address_space = current_address_space;
     total_used_memory += ImageMemoryBytes(slot_images[image_id]);
@@ -5792,6 +5797,7 @@ void TextureCache<P>::ReportMissingImagePage(ImageId image_id, const Image& imag
 
 template <class P>
 void TextureCache<P>::UnregisterImage(ImageId image_id) {
+    ++render_view_memo_epoch;
     Image& image = slot_images[image_id];
     ASSERT_MSG(True(image.flags & ImageFlagBits::Registered),
                "Trying to unregister an already registered image");
@@ -5939,6 +5945,7 @@ void TextureCache<P>::UntrackImage(ImageBase& image, ImageId image_id) {
 
 template <class P>
 void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
+    ++render_view_memo_epoch;
     const StutterTrace::SiteScope site{StutterTrace::Site::ImageDelete};
     ImageBase& image = slot_images[image_id];
     ++images_deleted;
@@ -6156,6 +6163,9 @@ void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_vi
 
 template <class P>
 void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
+    if (!image.aliased_images.empty() || !image.overlapping_images.empty()) {
+        ++render_view_memo_epoch;
+    }
     image.flags |= ImageFlagBits::GpuModified;
     image.storage_written_levels = 0;
     SetModificationTick(slot_images, image, ++modification_tick);

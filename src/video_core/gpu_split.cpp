@@ -1358,6 +1358,7 @@ void GpuSplit::RenderLoop() {
     const bool profile = Nx2Profile::Enabled();
     const auto cpu_start = profile ? Common::CurrentThreadCpuTimeNs() : std::nullopt;
     u64 packets{};
+    u64 last_unlend_log = profile ? Nx2Profile::Now() : 0;
     Nx2Profile::Report("GPU render thread");
     for (;;) {
         const auto kind = [&] {
@@ -1372,6 +1373,13 @@ void GpuSplit::RenderLoop() {
         }
         ++packets;
         Nx2Profile::Report("GPU render thread");
+        if (profile && render_unlend) {
+            const u64 now = Nx2Profile::Now();
+            if (now - last_unlend_log >= 10'000'000'000ULL) {
+                last_unlend_log = now;
+                LogUnlend();
+            }
+        }
     }
     const double joined = packets != 0 ? 100.0 * static_cast<double>(render_joins) /
                                              static_cast<double>(packets)

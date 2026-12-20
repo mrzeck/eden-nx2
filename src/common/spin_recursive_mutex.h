@@ -81,8 +81,12 @@ public:
     }
 
 private:
-    // About 10 microseconds of spinning before sleeping.
+    // About 10 microseconds of spinning before sleeping. Zen 4 executes a longer pause (~140 cycles).
+#if defined(__znver4__) || defined(__znver3__)
+    static constexpr int SpinCount = 256;
+#else
     static constexpr int SpinCount = 1024;
+#endif
 
     static void Pause() {
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)

@@ -844,37 +844,80 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
     }
     const auto& regs{view.regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
-    const u32* handle{half.handles.data()};
-    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-        if (!stages_present[stage]) {
-            continue;
-        }
-        const Shader::Info& info{stage_infos[stage]};
-        for (const auto& desc : info.texture_descriptors) {
-            const bool table = desc.count > 1 && desc.handle_program != ~0U;
-            for (u32 index = 0; index < desc.count; ++index, ++handle) {
-                const auto pair{!table && VideoCommon::HandleIsStoragePointer(info, desc, index)
-                                    ? VideoCommon::NULL_TEXTURE_HANDLE
-                                    : TexturePair(*handle, via_header_index)};
-                views.push_back({pair.first});
-                samplers.push_back(texture_cache.GetSamplerId(pair.second, false));
-            }
-        }
-        for (const auto& desc : info.image_descriptors) {
-            for (u32 index = 0; index < desc.count; ++index, ++handle) {
-                views.push_back({
-                    .index = TexturePair(*handle, via_header_index).first,
-                    .blacklist = desc.is_written,
-                    .id = {},
-                });
+    const void* const memo_table = texture_cache.GraphicsImageTablePtr();
+    const u64 memo_image_changes = texture_cache.GraphicsImageTableChanges();
+    const u64 memo_sampler_changes = texture_cache.GraphicsSamplerTableChanges();
+    const u64 memo_scale_epoch = texture_cache.ScaleEpoch();
+    const u64 memo_epoch = texture_cache.RenderViewMemoEpoch();
+    u64 handles_hash = 14695981039346656037ULL;
+    for (const u32 h : half.handles) {
+        handles_hash ^= h;
+        handles_hash *= 1099511628211ULL;
+    }
+    const RenderViewMemo* hit_memo{};
+    if (!unlend_images) {
+        for (const auto& memo : render_memos) {
+            if (memo.valid && memo.via_header == via_header_index && memo.table == memo_table &&
+                memo.image_changes == memo_image_changes &&
+                memo.sampler_changes == memo_sampler_changes &&
+                memo.scale_epoch == memo_scale_epoch && memo.epoch == memo_epoch &&
+                memo.handles_hash == handles_hash &&
+                std::ranges::equal(memo.handles, half.handles)) {
+                hit_memo = &memo;
+                break;
             }
         }
     }
-    ASSERT(views.size() == num_image_elements);
-    ASSERT(samplers.size() == num_textures);
-    {
-        Profile::Scope scope{Profile::Zone::FillImageViews};
-        texture_cache.FillImageViews(std::span(views.data(), views.size()), false, unlend_images);
+    const bool memo_hit = hit_memo != nullptr;
+    if (!memo_hit) {
+        const u32* handle{half.handles.data()};
+        for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+            if (!stages_present[stage]) {
+                continue;
+            }
+            const Shader::Info& info{stage_infos[stage]};
+            for (const auto& desc : info.texture_descriptors) {
+                const bool table = desc.count > 1 && desc.handle_program != ~0U;
+                for (u32 index = 0; index < desc.count; ++index, ++handle) {
+                    const auto pair{!table && VideoCommon::HandleIsStoragePointer(info, desc, index)
+                                        ? VideoCommon::NULL_TEXTURE_HANDLE
+                                        : TexturePair(*handle, via_header_index)};
+                    views.push_back({pair.first});
+                    samplers.push_back(texture_cache.GetSamplerId(pair.second, false));
+                }
+            }
+            for (const auto& desc : info.image_descriptors) {
+                for (u32 index = 0; index < desc.count; ++index, ++handle) {
+                    views.push_back({
+                        .index = TexturePair(*handle, via_header_index).first,
+                        .blacklist = desc.is_written,
+                        .id = {},
+                    });
+                }
+            }
+        }
+        ASSERT(views.size() == num_image_elements);
+        ASSERT(samplers.size() == num_textures);
+        {
+            Profile::Scope scope{Profile::Zone::FillImageViews};
+            texture_cache.FillImageViews(std::span(views.data(), views.size()), false,
+                                         unlend_images);
+        }
+        if (!unlend_images) {
+            auto& slot = render_memos[render_memo_next];
+            render_memo_next = (render_memo_next + 1) % RENDER_VIEW_MEMO_SLOTS;
+            slot.handles.assign(half.handles.begin(), half.handles.end());
+            slot.views.assign(views.begin(), views.end());
+            slot.samplers.assign(samplers.begin(), samplers.end());
+            slot.table = memo_table;
+            slot.image_changes = memo_image_changes;
+            slot.sampler_changes = memo_sampler_changes;
+            slot.scale_epoch = memo_scale_epoch;
+            slot.epoch = texture_cache.RenderViewMemoEpoch();
+            slot.handles_hash = handles_hash;
+            slot.via_header = via_header_index;
+            slot.valid = true;
+        }
     }
     {
         Profile::Scope scope{Profile::Zone::DescriptorAcquire};
@@ -882,8 +925,9 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
     }
     RescalingPushConstant rescaling;
     RenderAreaPushConstant render_area;
-    const VideoCommon::SamplerId* samplers_it{samplers.data()};
-    const VideoCommon::ImageViewInOut* views_it{views.data()};
+    const VideoCommon::SamplerId* samplers_it{memo_hit ? hit_memo->samplers.data()
+                                                       : samplers.data()};
+    const VideoCommon::ImageViewInOut* views_it{memo_hit ? hit_memo->views.data() : views.data()};
     const DescriptorUpdateEntry* entries{half.entries.data()};
     size_t fragment_entry{};
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
@@ -912,7 +956,9 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
         texture_cache.UpdateRenderTargets(false);
-        const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), views.size()};
+        const std::span<const VideoCommon::ImageViewInOut> view_span{
+            memo_hit ? std::span<const VideoCommon::ImageViewInOut>{hit_memo->views}
+                     : std::span<const VideoCommon::ImageViewInOut>{views}};
         texture_cache.CheckFeedbackLoop(view_span);
         CheckColorFeedbackLoop(view_span, stages_present, fragment_entry);
         if (scheduler.HasFragmentBarrier() &&

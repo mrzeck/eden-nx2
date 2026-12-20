@@ -226,6 +226,7 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
     u32 trace_delete_flags{};
     bool trace_delete_downloaded{};
     u64 scale_epoch{};
+    u64 render_view_memo_epoch{};
     std::map<u64, std::pair<u32, GPUVAddr>> created_shapes;
     bool debug_stats{}; ///< Collect what only the debug statistics lines use
     /// EDEN_NX2_MEM_TRACE: when the last memory trace lines were logged.
@@ -527,6 +528,22 @@ public:
     /// Counts InvalidateScale calls: an image changed its scale and lost its views.
     [[nodiscard]] u64 ScaleEpoch() const noexcept {
         return scale_epoch;
+    }
+
+    [[nodiscard]] u64 RenderViewMemoEpoch() const noexcept {
+        return render_view_memo_epoch;
+    }
+
+    [[nodiscard]] const void* GraphicsImageTablePtr() const noexcept {
+        return channel_state ? &channel_state->graphics_image_table : nullptr;
+    }
+
+    [[nodiscard]] u64 GraphicsImageTableChanges() const noexcept {
+        return channel_state ? channel_state->graphics_image_table.changes : 0;
+    }
+
+    [[nodiscard]] u64 GraphicsSamplerTableChanges() const noexcept {
+        return channel_state ? channel_state->graphics_sampler_table.changes : 0;
     }
 
     /// Create channel state.

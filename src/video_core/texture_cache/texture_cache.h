@@ -232,7 +232,10 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory, bool at_critical) 
         if (out_must_download != nullptr) {
             *out_must_download = must_download;
         }
-        if (must_download && did_sync_download && !out_of_memory && !at_critical) {
+        const bool urgent_sync = out_of_memory || at_critical ||
+                               total_used_memory >= critical_memory;
+        if (must_download && !urgent_sync &&
+            (did_sync_download || (frame_tick & 7) != 0)) {
             return false;
         }
         if ((!aggressive_mode && !evict_old_costly &&
@@ -1795,7 +1798,10 @@ void TextureCache<P>::TickFrame() {
     // 4 GB GTX 1650 whose scene does not fit (#2127): each spill episode evicted the working set,
     // which was decoded again (ASTC decodes 1000-1585 per 5 s against 2-15 on a 16 GB card) and
     // spilled again, with frames up to 2.5 s.
-    if (out_of_memory || spill_collect || total_used_memory > minimum_memory) {
+    const bool gc_due = out_of_memory || spill_collect ||
+                        total_used_memory >= expected_memory ||
+                        (total_used_memory > minimum_memory && (frame_tick & 3) == 0);
+    if (gc_due) {
         RunGarbageCollector(out_of_memory, spill_collect);
     }
     if (out_of_memory) {

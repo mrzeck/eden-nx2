@@ -2144,7 +2144,8 @@ private:
             frames_ahead = 0;
         } else if (frames_ahead == -1 && (app_program_id == OcarinaOfTimeProgramId ||
                                           app_program_id == PokemonPokopiaProgramId ||
-                                          app_program_id == FireEmblemFortunesWeaveProgramId)) {
+                                          app_program_id == FireEmblemFortunesWeaveProgramId ||
+                                          app_program_id == Settings::MarioKartWorldProgramId)) {
             frames_ahead = 1;
         }
         constexpr u64 DuskbloodsNetworkTestProgramId = 0x0400D1D02399A000ULL;
@@ -2178,6 +2179,7 @@ private:
             // the camera juddered; waiting for the previous frame alone keeps its frames even.
             const bool gpu_behind = frames_ahead == 1 && m_previous_fence_id < 192 &&
                                     app_program_id != PokemonPokopiaProgramId &&
+                                    app_program_id != Settings::MarioKartWorldProgramId &&
                                     !system.Host1x().GetSyncpointManager().IsReadyGuest(
                                         m_previous_fence_id, m_previous_fence_value);
             WaitForFrame(m_previous_fence_id, m_previous_fence_value);
@@ -2384,6 +2386,9 @@ private:
     Nx2PresentPacer m_present_pacer;
     bool m_unpaced_cap_logged{};
     u32 m_swap_word{};
+    u32 m_effective_swap_interval{};
+    u32 m_pending_swap_interval{};
+    u32 m_pending_swap_count{};
 
     // Mario Kart World's 60 FPS mode with the 30 FPS fallback (loader/nso.cpp): the game reads its
     // frame mode from `address` each frame. Three frames in a row over 19 ms at 60 switch it to 30
@@ -2667,9 +2672,40 @@ private:
         u32 swap_interval = std::clamp<u32>(timing >> 16, 1, 4);
         if (mkw_dynamic) {
             swap_interval = 1;
-        }
-        if (forced_interval != 0) {
+            m_effective_swap_interval = 1;
+            m_pending_swap_interval = 1;
+            m_pending_swap_count = 0;
+        } else if (forced_interval != 0) {
             swap_interval = forced_interval;
+            m_effective_swap_interval = forced_interval;
+            m_pending_swap_interval = forced_interval;
+            m_pending_swap_count = 0;
+        } else {
+            static const bool pacing_hysteresis = [] {
+                const char* value = std::getenv("EDEN_NX2_PACING_HYSTERESIS");
+                return value == nullptr || value[0] != '0';
+            }();
+            if (!pacing_hysteresis || m_effective_swap_interval == 0) {
+                m_effective_swap_interval = swap_interval;
+                m_pending_swap_interval = swap_interval;
+                m_pending_swap_count = 0;
+            } else if (swap_interval == m_effective_swap_interval) {
+                m_pending_swap_interval = swap_interval;
+                m_pending_swap_count = 0;
+            } else {
+                if (swap_interval == m_pending_swap_interval) {
+                    ++m_pending_swap_count;
+                } else {
+                    m_pending_swap_interval = swap_interval;
+                    m_pending_swap_count = 1;
+                }
+                const u32 required = swap_interval > m_effective_swap_interval ? 3U : 6U;
+                if (m_pending_swap_count >= required) {
+                    m_effective_swap_interval = swap_interval;
+                    m_pending_swap_count = 0;
+                }
+            }
+            swap_interval = m_effective_swap_interval;
         }
         const u32 refresh_rate = (timing & 0xffff) >= 30 && (timing & 0xffff) <= 240 ? timing & 0xffff : 60;
         if (trace) {
@@ -2835,7 +2871,7 @@ private:
                     if (unless_gpu_waits) {
                         gpu_waited |= system.GPU().HasSuspendedChannels();
                         if (gpu_waited &&
-                            std::chrono::steady_clock::now() - start > std::chrono::milliseconds{3}) {
+                            std::chrono::steady_clock::now() - start >= std::chrono::milliseconds{1}) {
                             return false;
                         }
                     }

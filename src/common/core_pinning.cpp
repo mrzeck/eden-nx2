@@ -29,6 +29,8 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
     }
     const u32 front_core = cores[1];
     const u32 back_core = cores[2];
+    const bool pin_render = cores.size() >= MinCoresForRenderThreadPinning;
+    const u32 render_core = pin_render ? cores[3] : 0;
     for (const LogicalProcessor& processor : processors) {
         if (processor.efficiency_class != fastest) {
             continue;
@@ -37,6 +39,8 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
             plan.front.push_back(processor.id);
         } else if (processor.core == back_core) {
             plan.back.push_back(processor.id);
+        } else if (pin_render && processor.core == render_core) {
+            plan.render.push_back(processor.id);
         } else {
             plan.guest.push_back(processor.id);
         }

@@ -1353,6 +1353,9 @@ void GpuSplit::RenderLoop() {
     Common::SetCurrentThreadName("GPURender");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
+    if (Settings::values.pin_gpu_threads.GetValue()) {
+        Common::PinCurrentThread(Common::PinnedRole::GpuRender);
+    }
     system->RegisterHostThread();
     on_render_thread = true;
     const bool profile = Nx2Profile::Enabled();
